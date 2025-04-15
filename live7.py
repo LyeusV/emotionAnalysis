@@ -138,7 +138,7 @@ class LiveVideoAnalyzer(QWidget):
 
         self.video_label = QLabel(self)
         self.video_label.setAlignment(Qt.AlignCenter)
-        self.video_label.setFixedSize(640, 360)
+        self.video_label.setFixedSize(640, 480)#
         self.video_label.setStyleSheet("border: 2px dashed #6A0DAD;")
 
         self.btn_start = QPushButton("Analizi Başlat", self)
