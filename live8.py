@@ -1,6 +1,9 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import sys
-from PyQt5.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton, QLabel, QMessageBox
+from PyQt5.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton, QLabel, QMessageBox, QHBoxLayout, QComboBox
 from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 
@@ -8,18 +11,25 @@ from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from deepface import DeepFace
 import time
 
+
 class FaceAnalysisThread(QThread):
     analysis_result_signal = pyqtSignal(str, int)
 
+
     def __init__(self, face_image, face_index):
         super().__init__()
+        self.thread_pool = ThreadPoolExecutor(max_workers=4)  # Maks 4 paralel işlem
+
         self.face_image = face_image
         self.face_index = face_index
 
 
     def run(self):
         try:
-            analysis = DeepFace.analyze(self.face_image, actions=['age', 'gender', 'emotion'], enforce_detection=False)
+            os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # GPU 0'ı kullan for optimization GPU
+
+            analysis = DeepFace.analyze(self.face_image, actions=['age', 'gender', 'emotion'],
+                                        enforce_detection=False, detector_backend='opencv')
             if (analysis[0]['dominant_gender'] == "Man"):
                 analysis[0]['dominant_gender'] = "Erkek"
             elif(analysis[0]['dominant_gender'] == "Woman"):
@@ -71,21 +81,21 @@ class LiveAnalysisThread(QThread):
 
     def run(self):
         self.running = True
-        self.cap = cv2.VideoCapture(0)
+        self.cap = cv2.VideoCapture(0) # Harici kamera için (1, cv2.CAP_DSHOW) default (0)
         if not self.cap.isOpened():
             self.error_signal.emit("Kamera açılırken hata oluştu.")
             return
 
         face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
 
         while self.running:
             ret, frame = self.cap.read()
             if not ret:
                 break
 
-
+            #time.sleep(0.1) # for optimization 33fps limiter
             frame = cv2.flip(frame, 1)  # Aynalama işlemi
 
             self.last_frame = frame.copy()
@@ -96,10 +106,10 @@ class LiveAnalysisThread(QThread):
             # Yüzlerin x koordinatına göre sıralanması
             sorted_faces = sorted(faces, key=lambda face: face[0])
 
-            if len(sorted_faces) > 0 and self.frame_count % self.analysis_interval == 0:
+            if len(sorted_faces) > 0 and self.frame_count % self.analysis_interval == 0: # for optimization limiter default 0
                 detected_faces = []
                 threads = []
-                for i, (x, y, w, h) in enumerate(sorted_faces):
+                for i, (x, y, w, h) in enumerate(sorted_faces[:4]): # Yüz algılayabilme sınırı ort 4 default sonsuz
                     detected_faces.append((x, y, w, h))
                     face = frame[y:y + h, x:x + w]
                     thread = FaceAnalysisThread(face, i)
@@ -122,12 +132,12 @@ class LiveAnalysisThread(QThread):
             if len(self.previous_faces) > 0:
                 for i, (x, y, w, h) in enumerate(self.previous_faces):
                     cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
-                    cv2.putText(frame, f"Yüz {i + 1}", (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (36, 255, 12), 2)
+                    cv2.putText(frame, f"{i + 1}", (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (36, 255, 12), 2)
 
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             h, w, ch = rgb_frame.shape
             bytes_per_line = ch * w
-            qt_image = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format_RGB888)
+            qt_image = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format_RGB888) # copy for optimization
             self.frame_signal.emit(qt_image)
 
             self.frame_count += 1
@@ -164,13 +174,35 @@ class LiveAnalysisThread(QThread):
 
 
 class LiveVideoAnalyzer(QWidget):
+
     def __init__(self):
+
         super().__init__()
         self.setWindowTitle("Canlı Video Analizi")
-        self.setGeometry(100, 100, 600, 500)
-        self.setStyleSheet("background-color: #F5F5FF;")
+        self.setGeometry(100, 100, 750, 500)
 
         self.analysis_thread = None
+        self.available_cameras = self.detect_cameras()
+
+        self.init_ui()
+
+    def detect_cameras(self, max_test=5):
+        """Mevcut kameraları tespit et"""
+        cameras = []
+        for i in range(max_test):
+            cap = cv2.VideoCapture(i)
+            if cap.isOpened():
+                cameras.append(f"Kamera {i}")
+                cap.release()
+            else:
+                cap.release()
+        return cameras if cameras else ["Kamera 0"]
+
+    def init_ui(self):
+        # Ana layout
+        main_layout = QVBoxLayout()
+        main_layout.setContentsMargins(20, 20, 20, 20)
+        main_layout.setSpacing(15)
 
         self.title_label = QLabel("Canlı Video Analizi", self)
         self.title_label.setAlignment(Qt.AlignCenter)
@@ -178,8 +210,8 @@ class LiveVideoAnalyzer(QWidget):
 
         self.video_label = QLabel(self)
         self.video_label.setAlignment(Qt.AlignCenter)
-        self.video_label.setFixedSize(640, 480)#
-        self.video_label.setStyleSheet("border: 2px dashed #6A0DAD;")
+        self.video_label.setFixedSize(640, 360)#
+        self.video_label.setStyleSheet("border: 2px dashed #6A0DAD; margin-bottom:20px; border-radius:8px;")
 
         self.btn_start = QPushButton("Analizi Başlat", self)
         self.btn_start.setStyleSheet(
@@ -192,9 +224,22 @@ class LiveVideoAnalyzer(QWidget):
         self.btn_stop.clicked.connect(self.stop_analysis)
         self.btn_stop.setEnabled(False)
 
+
+        # Kamera seçimi
+        camera_layout = QHBoxLayout()
+        camera_layout.addWidget(QLabel("Kamera Seçin:"))
+
+        self.camera_selector = QComboBox()
+        self.camera_selector.addItems(self.available_cameras)
+        self.camera_selector.setStyleSheet("padding: 5px; font-size: 11pt;")
+
+
+
         self.result_label = QLabel("Analiz Sonuçları", self)
         self.result_label.setAlignment(Qt.AlignTop)
         self.result_label.setStyleSheet("font-size: 14pt; color: #6A0DAD;")
+
+
 
         layout = QVBoxLayout()
         layout.addWidget(self.title_label, alignment=Qt.AlignCenter)
@@ -204,8 +249,16 @@ class LiveVideoAnalyzer(QWidget):
         self.result_label.setFixedHeight(100)  # 5-6 satıra yetecek yükseklik
         self.result_label.setAlignment(Qt.AlignCenter)
         self.result_label.setStyleSheet(
-            "font-size: 14pt; color: #6A0DAD; background-color: #EFEFFF; padding: 8px; border-radius: 6px;")
+            #"font-size: 14pt; color: #6A0DAD; background-color: #EFEFFF; padding: 8px; border-radius: 6px;")
+            "color: #6A0DAD; border: 1px solid #ccc; border-radius: 8px; padding: 8px; font-size: 14pt; margin: 0px 40px 0px 40px")
+
         layout.addWidget(self.result_label)
+
+
+
+        # Video etiketi ortalanmış şekilde eklendi
+        layout.addWidget(self.video_label, alignment=Qt.AlignCenter)
+
 
         # Durum etiketi (sağ üstte)
         self.status_label = QLabel("Durdu", self)
@@ -217,20 +270,12 @@ class LiveVideoAnalyzer(QWidget):
         self.status_label.setFixedHeight(30)
         layout.addWidget(self.status_label, alignment=Qt.AlignRight)
 
-
-
-
-
-        # Video etiketi ortalanmış şekilde eklendi
-        layout.addWidget(self.video_label, alignment=Qt.AlignCenter)
-
         # Butonlar
-        button_layout = QVBoxLayout()
-        button_layout.setSpacing(20)
-        button_layout.addWidget(self.btn_start, alignment=Qt.AlignCenter)
-        button_layout.addWidget(self.btn_stop, alignment=Qt.AlignCenter)
+        button_layout = QHBoxLayout()
+        button_layout.addWidget(self.btn_start)
+        button_layout.addWidget(self.btn_stop)
+        button_layout.addWidget(self.camera_selector)
         layout.addLayout(button_layout)
-
         self.setLayout(layout)
 
     def start_analysis(self):
@@ -262,19 +307,20 @@ class LiveVideoAnalyzer(QWidget):
             "font-size: 12pt; color: red; padding: 4px; background-color: #FFE0E0; border-radius: 6px;"
         )
 
+        self.result_label.setText("Analiz Sonuçları")
+
     def update_frame(self, image):
-        pixmap = QPixmap.fromImage(image)
-        self.video_label.setPixmap(pixmap)
+        self.video_label.setPixmap(QPixmap.fromImage(image))
 
     def update_result(self, result):
         self.result_label.setText(result)
 
-    def show_error(self, error_message):
-        self.result_label.setText(error_message)
+    def show_error(self, message):
+        self.show_message("Hata", message)
 
     def show_message(self, title, message):
         msg_box = QMessageBox()
-        msg_box.setIcon(QMessageBox.Information)
+        msg_box.setIcon(QMessageBox.Critical)
         msg_box.setWindowTitle(title)
         msg_box.setText(message)
         msg_box.exec_()

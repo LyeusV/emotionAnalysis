@@ -93,7 +93,7 @@ class AnalyzerApp(QWidget):
             btn.setFont(QFont("Arial", 12))
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             btn.setMinimumSize(QSize(0, 50))
-            btn.setMaximumWidth(900)  # 🔧 Maksimum genişlik eklendi
+            btn.setMaximumWidth(900)
 
 
 
@@ -118,13 +118,13 @@ class AnalyzerApp(QWidget):
         self.resize(800, 500)
 
     def openPhotoAnalysis(self):
-        subprocess.run([sys.executable, "photo2.py"])
+        subprocess.run([sys.executable, "photo3.py"])
 
     def openVideoAnalysis(self):
-        subprocess.run([sys.executable, "video2.py"])
+        subprocess.run([sys.executable, "video3.py"])
 
     def openLiveAnalysis(self):
-        subprocess.run([sys.executable, "live8.py"])
+        subprocess.run([sys.executable, "live8.py"]) # or 11
 
 
 if __name__ == "__main__":
